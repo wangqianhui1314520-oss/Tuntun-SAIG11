@@ -5,7 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#5454db">
 <title>企业端 · 运营后台 | 豚豚带饭</title>
+<link rel="icon" href="/tuntun.png">
 <link rel="stylesheet" href="/ops.css">
+<link rel="stylesheet" href="/campus-map.css">
+<link rel="stylesheet" href="/dispatch.css">
 </head>
 <body>
 <header>
@@ -17,6 +20,7 @@
   </div>
   <nav aria-label="运营工具">
     <button data-page="monitor" aria-current="page"><span data-icon="route"></span>实时运营</button>
+    <button data-page="dispatch"><span data-icon="pin"></span>多单调度</button>
     <button data-page="history"><span data-icon="receipt"></span>历史订单</button>
     <button data-page="risk"><span data-icon="shield"></span>风控台</button>
     <button data-page="library"><span data-icon="book"></span>知识库</button>
@@ -63,6 +67,45 @@
     </div>
     <div id="log"></div>
   </section>
+</main>
+<main id="dispatch" data-screen hidden>
+  <p class="notice error" id="dispatchAlert" role="alert" hidden></p>
+  <div class="d-column">
+    <section class="card d-board" aria-label="实时调度概览">
+      <div class="d-heading">
+        <div><p>校园顺路池 · 多单调度</p><h2 id="dStage" aria-live="polite">正在同步</h2></div>
+        <button id="dispatchExport" class="soft" disabled title="导出多单 JSON" aria-label="导出多单 JSON"><span data-icon="down"></span>导出 JSON</button>
+      </div>
+      <div class="metrics" id="dMetrics"></div>
+      <div class="d-map" id="dispatchMap"></div>
+      <div id="dProgress"></div>
+    </section>
+    <details class="card d-plan" id="dPlan" hidden>
+      <summary class="d-title"><b>取送进度</b><em class="green" id="dVisited"></em><span data-icon="right"></span></summary>
+      <ol id="dSteps"></ol>
+    </details>
+  </div>
+  <div class="d-column">
+    <section class="card">
+      <div class="d-title">
+        <h2>本轮订单</h2>
+        <div class="d-filter" role="group" aria-label="筛选多单订单">
+          <button data-pool="all" aria-pressed="true">全部</button>
+          <button data-pool="route" aria-pressed="false">本趟</button>
+          <button data-pool="open" aria-pressed="false">待接</button>
+        </div>
+      </div>
+      <div id="dOrders" class="d-list"></div>
+    </section>
+    <section class="card">
+      <div class="tabs" role="group" aria-label="多单记录">
+        <button data-feed="events" aria-pressed="true">A2A 消息<span id="dEventCount">0</span></button>
+        <button data-feed="approvals" aria-pressed="false">主人确认<span id="dApproveCount">0</span></button>
+        <button data-feed="alerts" aria-pressed="false">提醒<span id="dAlertCount">0</span></button>
+      </div>
+      <div id="dLog" class="d-list"></div>
+    </section>
+  </div>
 </main>
 <main id="history" data-screen hidden>
   <section class="card">
@@ -158,6 +201,7 @@
     </div>
     <form id="keyForm" class="pad" autocomplete="off">
       <div class="inline"><span id="keyState">加载中</span><button class="soft" id="testKey" type="button" disabled>测试连接</button></div>
+      <p class="notice" id="sharedInfo" hidden>正在共享本机 V4.1 云端会话。保存新配置后，本版将直连 DeepSeek。断开共享只影响本版，不移除旧版密钥。</p>
       <p class="hint" id="lastCall" hidden></p>
       <label for="apiKey">API Key</label>
       <input type="password" id="apiKey" placeholder="输入 sk- 开头的密钥" required maxlength="150" autocomplete="new-password" autocapitalize="off" spellcheck="false">
@@ -173,7 +217,7 @@
     <div class="sectionHead"><div><h2>AI 如何使用知识库？</h2><p>模型提供建议，由人决定是否采纳。</p></div></div>
     <div class="guardrails">
       <article><span class="badge" data-icon="book"></span><div><b>资料整理</b><p>对话、选餐和资料分类都使用 DeepSeek V4.1 Flash。模型请求失败时显示原因，不生成替代答案。确认发布前请核对分类与标签。</p></div></article>
-      <article><span class="badge" data-icon="spark"></span><div><b>问答范围</b><p>启用后，问题、最近三轮对话、近期菜名、备选菜名和相关已发布知识会发送给 DeepSeek。请只用虚构数据。</p></div></article>
+      <article><span class="badge" data-icon="spark"></span><div><b>问答范围</b><p>启用后，问题、最近三轮对话、近期菜名、备选菜名和相关已发布知识会发送给 DeepSeek。使用骑士助手时，也会发送骑士问题、虚拟路线候选和天气信息。请只用虚构数据。</p></div></article>
       <article><span class="badge ok" data-icon="shield"></span><div><b>人工把关</b><p>只有确认发布的词条可供问答检索。AI 不能代替本人接单、确认交接或转出积分。</p></div></article>
     </div>
     <button class="soft jump" id="openLibrary">前往知识库<span data-icon="right"></span></button>
@@ -188,6 +232,14 @@
   </div>
   <div id="detail"></div>
 </dialog>
+<dialog aria-labelledby="dTitle" id="dispatchDetail">
+  <div class="dialogTop">
+    <h2 id="dTitle"></h2>
+    <button id="dClose" aria-label="关闭多单详情"><span data-icon="close"></span></button>
+  </div>
+  <div id="dDetail"></div>
+</dialog>
+<script src="/campus-map.js"></script>
 <script type="module" src="/ops.js"></script>
 </body>
 </html>

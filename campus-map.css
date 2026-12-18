@@ -1,0 +1,123 @@
+/* 可嵌入学生端与企业端，所有样式仅作用于地图。 */
+.cm-campus {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 15px;
+  background: #e5f1df;
+  color: #20473c;
+  user-select: none;
+  font: 13px/1.5 "Microsoft YaHei UI","PingFang SC",sans-serif;
+  container-type: inline-size;
+}
+.cm-campus .cm-view {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 21 / 13;
+  touch-action: pan-y;
+}
+.cm-pannable .cm-view { cursor: grab; touch-action: none }
+.cm-pannable .cm-view:active { cursor: grabbing }
+.cm-zoom, .cm-key, .cm-pop {
+  position: absolute;
+  left: 9px;
+  display: flex;
+  align-items: center;
+  box-shadow: 0 2px 10px #305e4a21, inset 0 0 0 1px #fff9;
+  background: #fffffff2;
+  border-radius: 10px;
+}
+.cm-zoom { top: 9px; flex-direction: column }
+.cm-campus button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  color: #244f43;
+  cursor: pointer;
+  background: transparent;
+  touch-action: manipulation;
+}
+.cm-campus button:disabled { cursor: default; opacity: .38 }
+.cm-campus button:hover:not(:disabled) { background: #e3f5ef; color: #006f53 }
+.cm-zoom::before {
+  position: absolute;
+  content: "";
+  width: 70%;
+  height: 1px;
+  top: 50%;
+  background: #dce7e4;
+}
+.cm-key {
+  bottom: 8px;
+  pointer-events: none;
+  gap: 10px;
+  font-size: clamp(10px, 2.9cqi, 12px);
+  line-height: 1;
+  padding: 6px 9px;
+  border-radius: 8px;
+}
+.cm-key i { font-style: normal; margin-left: -4px }
+.cm-key span { display: flex; align-items: center; gap: 4px }
+.cm-key span:first-child { color: #54706c; border-right: 1px solid #ceded6; padding-right: 8px }
+.cm-key span:only-child { border: 0; padding: 0 }
+.cm-key span:not(:first-child)::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 100%;
+  background: #2576f3;
+}
+.cm-key span:nth-child(3)::before { background: #ffbf00 }
+.cm-key span:nth-child(4)::before { background: #007959 }
+.cm-campus .cm-point { cursor: pointer; outline: none; touch-action: manipulation }
+.cm-campus .cm-label {
+  font-weight: 720;
+  font-size: 13px;
+  paint-order: stroke;
+  stroke: white;
+  stroke-width: 3.6;
+  stroke-linejoin: round;
+}
+.cm-campus .cm-point:hover .cm-label { fill: #005945 }
+.cm-campus .cm-point:focus-visible .cm-focus { stroke: #2366e8 }
+.cm-pop {
+  bottom: 8px;
+  right: 9px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 8px 8px 14px;
+  font-size: 12px;
+  color: #466359;
+  background: white;
+}
+.cm-pop[hidden] { display: none }
+.cm-pop.cm-top { top: 9px; bottom: auto; left: 48px }
+.cm-pop span { display: inline-block; margin-right: 9px; white-space: nowrap }
+.cm-pop strong { display: block; font-size: 14px; color: #17473e }
+.cm-flow { animation: cm-forward 1.65s linear infinite }
+.cm-pulse { animation: cm-glow 1.8s ease-in-out infinite alternate }
+@keyframes cm-forward { to { stroke-dashoffset: -26 } }
+@keyframes cm-glow { to { opacity: .3; r: 20px } }
+@media (prefers-reduced-motion:reduce) { .cm-flow,.cm-pulse { animation: none } }
+@container (max-width: 480px) {
+  .cm-key i { display: none }
+  .cm-key span:first-child { padding-right: 4px }
+  .cm-key span { gap: 3px }
+  .cm-key { gap: 5px; left: 6px; bottom: 5px; padding: 5px 6px }
+}
+@container (max-width: 355px) {
+  .cm-campus .cm-label { font-size: 14px }
+  .cm-zoom { top: 6px; left: 6px }
+  .cm-zoom button { width: 28px; height: 28px }
+}
+@container (max-width: 300px) {
+  .cm-key span:nth-child(2) { display: none }
+}

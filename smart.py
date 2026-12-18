@@ -145,6 +145,8 @@ def private(text):
     normalized=unicodedata.normalize('NFKC',text)
     if PRIVATE.search(normalized):return True
     compact=''.join(c for c in normalized if unicodedata.category(c) not in ('Pd','Cf') and not c.isspace() and c not in '_−')
+    if re.search(r'(?:宿舍|寝室|房间|门牌号)(?:是|在|为|:)?\d{2,}|\d{2,4}(?:室|寝|房)|(?:联系人|收货人|收件人|详细地址)[:是]?[\u4e00-\u9fa5a-zA-Z0-9]{2,}',compact):
+        return True
     return any(re.search('[0-9]',token) for token in re.findall('[A-Za-z0-9]{6,}',compact))
 
 

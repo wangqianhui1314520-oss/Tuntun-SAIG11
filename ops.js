@@ -1,4 +1,5 @@
 import {icon, mount} from './icons.js';
+import {createDispatch} from './dispatch.js';
 
 
 const $ = id => document.getElementById(id);
@@ -291,6 +292,7 @@ function go(next){
   });
   document.querySelectorAll('[data-screen]').forEach(s=>s.hidden=s.id!==page);
   $('export').hidden=page!=='monitor';
+  showDispatch(page==='dispatch');
   $('apiKey').value='';
   window.scrollTo(0,0);
   if(page==='history'||page==='risk')loadRecords();
@@ -552,14 +554,18 @@ $('kbList').onclick=async e=>{
 };
 
 // 密钥只用于发给本机同源服务的 POST。状态栏不展示密钥或远端原始响应。
-let aiBusy=false, configured=false;
+let aiBusy=false, configured=false, shared=false;
 function lockAI(busy){
   aiBusy=busy;
   $('saveKey').disabled=$('aiRefresh').disabled=$('apiKey').disabled=busy;
-  $('removeKey').disabled=$('testKey').disabled=busy||!configured;
+  $('removeKey').disabled=busy||(!configured&&!shared);
+  $('testKey').disabled=busy||!configured;
 }
 function aiStatus(data){
   configured=Boolean(data.configured);
+  shared=data.shared===true;
+  $('sharedInfo').hidden=!shared;
+  $('removeKey').textContent=shared?'断开共享':'移除密钥';
   $('modelName').textContent='DeepSeek V4.1 Flash · '+(data.model||'deepseek-flash');
   $('keyState').innerHTML=!configured?label('未配置 · AI 暂停','orange'):
     data.verified===true?label('已验证 · 云端','green'):label('已配置 · 未验证','blue');
@@ -592,8 +598,10 @@ async function changeKey(key){
   $('apiKey').value='';
   try{
     const result=await read('/api/ai/key',{key});
+    const detached=shared&&!key;
     aiStatus(result);
-    notice('aiNote',result.configured?'配置已保存，请测试连接。':'已移除。云端对话与整理已暂停。');
+    notice('aiNote',result.configured?'配置已保存，请测试连接。':
+      detached?'本版已断开共享，V4.1 云端会话未受影响。':'已移除。云端对话与整理已暂停。');
   }catch{
     notice('aiNote','配置未确认。请检查密钥格式和服务状态，再查询状态。',true);
   }finally{lockAI(false)}
@@ -605,7 +613,10 @@ $('keyForm').onsubmit=e=>{
   if(!/^sk-[a-zA-Z0-9_-]{16,147}$/.test(key))return notice('aiNote','请输入以 sk- 开头、总长 19–150 字符的密钥。',true);
   changeKey(key);
 };
-$('removeKey').onclick=()=>{if(confirm('移除当前服务的密钥？云端对话与知识整理将暂停。'))changeKey('')};
+$('removeKey').onclick=()=>{
+  const text=shared?'断开本版共享？本版云端功能将暂停，V4.1 不受影响。':'移除当前服务的密钥？云端对话与知识整理将暂停。';
+  if(confirm(text))changeKey('');
+};
 $('testKey').onclick=async()=>{
   if(aiBusy)return;
   lockAI(true);
@@ -613,7 +624,7 @@ $('testKey').onclick=async()=>{
   try{
     const data=await read('/api/ai/test',{},40000);
     if(!data.ok||!data.verified||!data.configured)throw new Error('尚未验证 DeepSeek V4.1 Flash 回复，请查询状态后重试。');
-    aiStatus(data);
+    aiStatus({...data,shared:data.shared??shared});
     notice('aiNote',data.message||'已验证 DeepSeek V4.1 Flash 回复。');
   }catch(e){
     $('keyState').innerHTML=label('验证失败','orange');
@@ -621,3 +632,6 @@ $('testKey').onclick=async()=>{
   }finally{lockAI(false)}
 };
 window.addEventListener('pagehide',()=>{$('apiKey').value=''});
+const showDispatch=createDispatch({read,download,safe});
+const startTab=new URLSearchParams(location.search).get('tab');
+if (Array.from(document.querySelectorAll('nav [data-page]')).some(b=>b.dataset.page===startTab)) go(startTab);

@@ -1,5 +1,11 @@
 // Original line icons for food, wayfinding and the local demonstration.
 const shapes={
+ user:'M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0',
+ chat:'M4 18a4 4 0 0 1-2-3.5V7a4 4 0 0 1 4-4h12a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4h-6l-6 4v-4ZM7 9h10M7 13h6',
+ tune:'M3 6h5m4 0h9M3 18h9m4 0h5M8 6a2 2 0 1 0 4 0 2 2 0 0 0-4 0M12 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0',
+ sun:'M12 2v2M2 12h2m16 0h2M12 20v2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0',
+ rain:'M6 16a4 4 0 0 1 0-8 6 6 0 1 1 12 0 4 4 0 0 1 0 8M10 15l-2 5m7-5-2 5',
+ wind:'M3 7h10a2 2 0 1 0-2-2M3 12h16a2 2 0 1 0-2-2M3 17h12a2 2 0 1 1-2 2',
  mic:'M9 6a3 3 0 1 1 6 0v6a3 3 0 1 1-6 0ZM5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6',
  speaker:'M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
  stop:'M6 6h12v12H6Z',

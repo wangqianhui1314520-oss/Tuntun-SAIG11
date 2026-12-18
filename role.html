@@ -6,17 +6,21 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="/role.css">
 <link rel="stylesheet" href="/assistant.css">
+<link rel="stylesheet" href="/journey.css">
+<link rel="stylesheet" href="/campus-map.css">
 </head>
 <body>
 <div class="shell">
 <header id="head">豚豚带饭</header>
 <div id="offline" role="alert" hidden>与本机服务失联，恢复后请先核实进度。</div>
 <div id="modes"></div><div id="intro" hidden></div>
+<div id="journey" hidden></div>
 <main id="content" aria-live="polite">正在联系你的豚豚…</main>
-<footer id="foot"></footer>
+<footer id="foot"></footer><nav id="dock" aria-label="学生功能" hidden></nav>
 </div>
 <dialog id="dialog" aria-labelledby="dtitle"><div class="line"><h2 id="dtitle"></h2><button type="button" class="close" data-act="close" aria-label="关闭">×</button></div><div id="dbody"></div></dialog>
 <div id="toast" role="status" hidden></div>
+<script src="/campus-map.js"></script>
 <script type="module" src="/role.js"></script>
 </body>
 </html>

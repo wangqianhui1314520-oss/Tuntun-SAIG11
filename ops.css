@@ -299,7 +299,7 @@ input[type=checkbox] { width:16px; height:16px; margin:0; accent-color:var(--blu
   .historyRow em { min-width:100px; text-align:center }
   #kbList { max-height:calc(100vh - 340px); min-height:170px; overflow:auto }
 }
-@media(max-width:720px) {
+@media(max-width:735px) {
   nav { gap:0; justify-content:space-between }
   nav button { font-size:13px; height:41px; gap:4px }
   nav svg { width:15px }
@@ -307,7 +307,7 @@ input[type=checkbox] { width:16px; height:16px; margin:0; accent-color:var(--blu
   .sectionHead p { font-size:12px }
   .sectionHead { padding-block:14px }
 }
-@media(max-width:500px) {
+@media(max-width:520px) {
   nav button { font-size:13px; height:39px }
   nav [data-icon] { display:none }
   #historySearch { flex-basis:100% }

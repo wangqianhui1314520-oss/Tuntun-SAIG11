@@ -3,6 +3,9 @@ import argparse
 import json
 import os
 import sqlite3
+from trips import Trips
+from routing import NODES, EDGES
+from rider_ai import advise
 from smart import DeepSeek, RemoteError, templates, reply
 from kb import Knowledge
 from receipt import receipt
@@ -15,10 +18,10 @@ from urllib.parse import parse_qs, urlsplit
 from engine import A, Engine, MENU, PLACES, TAGS, PEOPLE, NEAR, Problem, need
 
 ROOT = Path(__file__).resolve().parent
-DEMO_VERSION = "4.1"
-DEFAULT_PORT = 8714
+DEMO_VERSION = "5.0"
+DEFAULT_PORT = 8715
 PAGES = {"/":"wall.html", "/classic":"index.html", "/customer":"role.html",
-         "/student":"role.html", "/rider":"role.html", "/admin":"ops.html"}
+         "/multi":"multi.html", "/student":"role.html", "/rider":"role.html", "/admin":"ops.html"}
 ASSETS = {"index.html":"text/html; charset=utf-8","app.js":"text/javascript; charset=utf-8",
           "style.css":"text/css; charset=utf-8","lunch.png":"image/png","tuntun.png":"image/png",
           "menu.png":"image/png","tutorial.js":"text/javascript; charset=utf-8",
@@ -26,7 +29,11 @@ ASSETS = {"index.html":"text/html; charset=utf-8","app.js":"text/javascript; cha
           "message.schema.json":"application/json; charset=utf-8","protocol":"text/plain; charset=utf-8"}
 ASSETS["assistant.css"]="text/css; charset=utf-8"
 ASSETS["assistant.js"]="text/javascript; charset=utf-8"
-for name in ("wall","role","ops"):
+for name in ("campus-map","journey","dispatch"):
+    ASSETS[name+".css"]="text/css; charset=utf-8"
+    ASSETS[name+".js"]="text/javascript; charset=utf-8"
+ASSETS["trips-protocol"]="text/plain; charset=utf-8"
+for name in ("wall","role","ops","multi"):
     for ext,mime in (("html","text/html"),("js","text/javascript"),("css","text/css")):
         ASSETS[name+"."+ext] = mime+"; charset=utf-8"
 
@@ -116,6 +123,20 @@ class Handler(BaseHTTPRequestHandler):
             if route=="/api/config":
                 return self.respond(dict(people=PEOPLE,menu=MENU,places=PLACES,tags=TAGS,near=NEAR,
                                          demoVersion=DEMO_VERSION))
+            if route=="/api/campus":
+                return self.respond(dict(nodes=NODES,edges=EDGES))
+            if route=="/api/trips":
+                query=parse_qs(urlsplit(self.path).query)
+                uid=query.get("uid",[""])[0]
+                ref=urlsplit(self.headers.get("Referer",""))
+                if uid=="admin":
+                    need(ref.path in ("/admin","/ops.html") and ref.netloc==host,"请从企业端查看。",403)
+                else:
+                    need(any(p["id"]==uid for p in PEOPLE),"请选择虚构同学。",403)
+                    if ref.path=="/student":
+                        need(uid==parse_qs(ref.query).get("uid",["s01"])[0],"请切换至对应同学。",403)
+                view=self.server.trips.state(uid)
+                return self.respond(dict(rev=view["rev"]) if query.get("rev")==[str(view["rev"])] else view)
             if route=="/api/templates":
                 return self.respond(dict(items=templates()))
             if route=="/api/history":
@@ -131,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(dict(orders=core.history(),risks=core.risks()))
             filename=PAGES.get(route,route[1:])
             if filename in ASSETS:
-                path=ROOT/("协议.md" if filename=="protocol" else filename)
+                path=ROOT/{"protocol":"协议.md","trips-protocol":"多单协议.md"}.get(filename,filename)
                 if path.is_file():
                     return self.respond(path.read_bytes(),ctype=ASSETS[filename])
             raise Problem("路径不存在。",404)
@@ -148,6 +169,39 @@ class Handler(BaseHTTPRequestHandler):
         need(0<n<=(131072 if route.startswith("/api/kb/") else 16384),"JSON 数据长度无效。")
         command=json.loads(self.rfile.read(n).decode("utf-8"),
                            object_pairs_hook=unique_fields, parse_constant=reject_constant)
+        if route in ("/api/trips/parse","/api/trips/plan","/api/trips/act","/api/trips/ask"):
+            need(isinstance(command,dict),"请提交 JSON 对象。")
+            need(source in (None,"/student","/rider","/customer"),"多单操作只在学生端进行。",403)
+            uid=command.get("uid")
+            need(any(p["id"]==uid for p in PEOPLE),"请选择虚构同学。",403)
+            if source=="/student":
+                account=parse_qs(parsed.query)
+                need(uid==account.get("uid",["s01"])[0],"请切换至对应同学。",403)
+                if route.endswith("/act"):
+                    role=account.get("view",["customer"])[0]
+                    action=command.get("action")
+                    if action=="rate":command["role"]=role
+                    need(action in (("propose","start","cancel","step","rate","notify","reset") if role=="rider"
+                                    else ("create","withdraw","accept","decline","receive","settle","rate")),
+                         "请在对应身份下确认。",403)
+            elif source:
+                need(route.endswith("/ask") and source=="/rider","请在独立学生端操作。",403)
+            trips=self.server.trips
+            try:
+                if route.endswith("/parse"):
+                    from language import parse
+                    from smart import private
+                    text=command.get("text")
+                    need(isinstance(text,str) and 1<=len(text)<=200 and not private(text),"只填写虚构需求，最多 200 字。")
+                    core.check_text(text,uid,action="parse",allow_order=False)
+                    return self.respond(parse(text))
+                if route.endswith("/ask"):
+                    return self.respond(advise(self.server,command))
+                return self.respond(trips.act(command) if route.endswith("/act") else trips.plan(command))
+            except RemoteError as e:
+                raise Problem(str(e),502) from None
+            except ValueError as e:
+                raise Problem(str(e)) from None
         if route in ("/api/chat","/api/import","/api/kb/save","/api/kb/delete","/api/kb/organize","/api/ai/key","/api/ai/test"):
             need(isinstance(command,dict),"请求须为 JSON 对象。")
             ai,kb=self.server.ai,self.server.kb
@@ -158,6 +212,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self.respond(receipt(core,command))
                     uid=command.get("uid")
                     need(isinstance(uid,str) and any(p["id"]==uid for p in PEOPLE),"请选择虚构同学。")
+                    if getattr(ai,"shared",False):
+                        return self.respond(ai.meal(core,kb,command))
                     return self.respond(reply(ai,core,kb,uid,command.get("message"),command.get("history",[])))
                 need(source in ("/admin","/ops.html"),"只有本机企业端可以管理知识和配置。",403)
                 if route=="/api/ai/key":
@@ -165,6 +221,8 @@ class Handler(BaseHTTPRequestHandler):
                 if route=="/api/ai/test":
                     return self.respond(ai.test())
                 if route=="/api/kb/organize":
+                    if getattr(ai,"shared",False):
+                        return self.respond(ai.organize(kb,command))
                     items=kb.organize(command.get("text"),command.get("source"),ai.ask)
                     return self.respond(dict(items=items,mode=items.mode))
                 items=kb.save(command.get("items")) if route.endswith("/save") else kb.delete(command.get("id"))
@@ -221,7 +279,7 @@ class CampusServer(ThreadingHTTPServer):
 
 
 def data_dir():
-    folder=Path(os.environ.get('LOCALAPPDATA',Path.home()))/'TuntunA2ADemo'/'V41'
+    folder=Path(os.environ.get('LOCALAPPDATA',Path.home()))/'TuntunA2ADemo'/'V50'
     folder.mkdir(parents=True,exist_ok=True)
     return folder
 
@@ -231,6 +289,7 @@ def make_server(port=DEFAULT_PORT,folder=None):
     try:
         server.engine=Engine(folder/"orders.sqlite" if folder else ":memory:")
         server.kb=Knowledge(folder/"knowledge.sqlite" if folder else ":memory:")
+        server.trips=Trips(server.engine)
         server.ai=DeepSeek()
         if folder and os.environ.get("DEEPSEEK_API_KEY"):
             try:
@@ -280,11 +339,16 @@ def main():
     args.add_argument("--port",type=int,default=DEFAULT_PORT)
     args.add_argument("--open",action="store_true")
     args.add_argument("--key-prompt",action="store_true",help="Read a DeepSeek credential from the terminal without echo.")
+    args.add_argument("--cloud-session",action="store_true",help="Use the already configured local V4.1 chat service on 8714. No key transfer.")
+    args.add_argument("--student",action="store_true")
+    args.add_argument("--rider",action="store_true")
+    args.add_argument("--multi",action="store_true")
     args.add_argument("--windows",action="store_true")
     options=args.parse_args()
     if not 0<=options.port<=65535:
         args.error("port must be between 0 and 65535")
-    auto=options.open or options.windows
+    target="multi" if options.multi else "student?uid=s02&view=rider&hub=1" if options.rider else "student" if options.student else ""
+    auto=options.open or options.windows or bool(target)
     if auto:
         service,port=start_or_reuse(options.port)
     else:
@@ -292,19 +356,22 @@ def main():
         port=service.server_port
     base="http://127.0.0.1:%d/" % port
     if not service:
-        print("Reusing Tuntun V4.1:",base,flush=True)
-        display(base,options.windows)
+        print("Reusing Tuntun V5.0:",base,flush=True)
+        display(base+("" if options.windows else target),options.windows)
         return
     with service as httpd:
+        if options.cloud_session and not options.key_prompt and not httpd.ai.status()["configured"]:
+            from cloud_session import SharedSession
+            httpd.ai=SharedSession()
         if options.key_prompt:
             import getpass
             import sys
             if not sys.stdin.isatty():
                 args.error('Use a private terminal for --key-prompt.')
             httpd.ai.configure(getpass.getpass("DeepSeek API key (hidden): "))
-        print("TUNTUN 1.0 / Demo V4.1 | 24 local agents | "+base+" | Ctrl+C to stop",flush=True)
+        print("TUNTUN 1.0 / Demo V5.0 | 24 local agents | "+base+" | Ctrl+C to stop",flush=True)
         if auto:
-            Timer(0.4,display,args=(base,options.windows)).start()
+            Timer(0.4,display,args=(base+("" if options.windows else target),options.windows)).start()
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

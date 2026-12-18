@@ -4,7 +4,13 @@ import {icon} from './icons.js';
 const views = {chat:'AI 对话', templates:'场景模板', import:'外卖导入', history:'历史订单'};
 const platforms = ['美团','饿了么','京东外卖','其他外卖'];
 const example = '美团外卖\n订单号：MT202612180087\n商品：照烧鸡腿饭 × 1\n送达地点：3号楼大堂\n期望送达：12:25\n跑腿费：6积分';
-const prompts = [
+const ridePrompts=[
+ ['route','回宿舍顺路吗？','20 分钟内到 3 号楼','我在二食堂，准备回3号楼，还有20分钟，推荐最顺路的方案。'],
+ ['rain','下雨了怎么办？','试算雨天路线','如果下雨，帮我看走哪条路线合适，有没有超时风险？'],
+ ['timer','上课别迟到','12:20 前回去','我12:20上课，推荐最快送达的方案，避开坡路。'],
+ ['coin','多带一单呢？','比较积分与余量','再加一单会不会迟到？比较积分优先和最顺路。']
+];
+const mealPrompts = [
   ['spark','今天吃什么？','帮我挑一份午餐','今天吃什么？帮我推荐一份午餐。'],
   ['bowl','想吃清淡点','少油少盐怎么选','今天想吃清淡一点，少油少盐，推荐什么？'],
   ['timer','运动后吃什么？','按场景搭配午餐','刚运动完，午餐怎么搭配？'],
@@ -53,7 +59,7 @@ async function api(route,body,signal){
   const abort=()=>controller.abort();
   if(signal.aborted)abort();
   else signal.addEventListener('abort',abort,{once:true});
-  const timer=setTimeout(abort,route==='chat'?40000:10000);
+  const timer=setTimeout(abort,route.endsWith('ask')||route==='chat'?45000:10000);
   try{
     const res=await fetch('/api/'+route,{cache:'no-store',signal:controller.signal,redirect:'error',
       ...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
@@ -62,7 +68,7 @@ async function api(route,body,signal){
     if(!res.ok||data.error)throw new Error(data.error||'操作未完成，请重试。');
     return data;
   }catch(err){
-    if(controller.signal.aborted)throw new Error(route==='chat'?'DeepSeek 回复超时，请重试。':'操作超时，请重试。');
+    if(controller.signal.aborted)throw new Error(route.endsWith('ask')||route==='chat'?'DeepSeek 回复超时，请重试。':'操作超时，请重试。');
     if(err.name==='TypeError')throw new Error('连接中断，请检查演示服务后重试。');
     if(err.name==='SyntaxError')throw new Error('服务返回异常，请稍后再试。');
     throw err;
@@ -72,19 +78,20 @@ async function api(route,body,signal){
   }
 }
 
-export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
+export function setupAssistant({getUser,getConfig,importDraft,canDraft,ride}){
+  const prompts=ride?ridePrompts:mealPrompts;
   const dialog=document.createElement('dialog');
   dialog.id='aiDialog';
   dialog.setAttribute('aria-labelledby','aiTitle');
   dialog.innerHTML=`
     <div class="ai-bar">
       <i aria-hidden="true" class="ai-avatar"></i>
-      <h2 id="aiTitle">豚豚助手</h2>
+      <h2 id="aiTitle">${ride?'骑士助手':'豚豚助手'}</h2>
       <span id="aiOwner"></span>
       ${btn('clear',icon('plus',15)+'新对话','id="aiClear" hidden')}
       ${btn('close',icon('close',19),'id="aiClose" aria-label="关闭助手" autofocus')}
     </div>
-    <nav aria-label="助手功能">${Object.entries(views).map(([mode,name])=>btn('tab',name,`data-mode="${mode}"`)).join('')}</nav>
+    <nav aria-label="助手功能">${Object.entries(ride?{chat:'AI 对话',campus:'顺路筛单',sky:'天气提醒',steps:'交接提示'}:views).map(([mode,name])=>btn('tab',name,`data-mode="${mode}"`)).join('')}</nav>
     <div id="aiBody"></div>
     <div id="aiNotice" role="status" hidden></div>
     <div id="aiTip"></div>`;
@@ -131,6 +138,7 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
   function syncDraft(){
     const editable=canDraft();
     dialog.querySelectorAll('[data-draft]').forEach(el=>{el.disabled=writing||!editable});
+    if(ride&&mode==='chat'){$('aiTip').innerHTML=icon('shield',14)+'虚拟路线发给 DeepSeek · 仅建议，不代接';return}
     const tip=mode==='chat'?'DeepSeek 云端对话 · 只用虚构资料':'仅限虚构信息';
     $('aiTip').innerHTML=icon('shield',14)+tip+(editable?' · 草稿不会自动发单':' · 仅浏览');
   }
@@ -172,7 +180,7 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
     }
   }
 
-  function show(view='chat'){
+  function show(view='chat',question=''){
     if(writing)return;
     dispose();
     if(uid!==getUser())clearAccount();
@@ -185,7 +193,7 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
     $('aiClear').hidden=mode!=='chat'||!turns.length;
     dialog.querySelectorAll('[data-mode]').forEach(el=>el.setAttribute('aria-pressed',String(mode===el.dataset.mode)));
     if(!dialog.open)dialog.showModal();
-    if(mode==='chat')drawChat();
+    if(mode==='chat'){drawChat();if(question)ask(question)}
     else if(mode==='import')drawImport();
     else loadList(session.signal);
     syncDraft();
@@ -203,7 +211,7 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
         </div>
         <div id="aiVoice" role="status" hidden></div>
         <div class="ai-input">
-          <textarea id="aiChatInput" aria-label="问豚豚" rows="1" maxlength="500" autocomplete="off" placeholder="说说口味，或问我怎么带饭…"></textarea>
+          <textarea id="aiChatInput" aria-label="问豚豚" rows="1" maxlength="500" autocomplete="off" placeholder="${ride?'说说你在哪、要去哪，几点前到…':'说说口味，或问我怎么带饭…'}"></textarea>
           ${btn('send',icon('send',20),'id="aiSend" class="ai-main" aria-label="发送" title="发送（Enter）"')}
         </div>
       </div>`;
@@ -214,6 +222,8 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
       if(opened!==session||!current()||!$('aiModel')||status.configured!==false)return;
       $('aiModel').textContent='AI 尚未配置';
       $('aiIntro').textContent=configureHint;
+      const go=document.createElement('a');go.href='/admin?tab=ai';go.target='_blank';go.rel='noopener';
+      go.textContent='打开 AI 配置 ↗';go.className='goConfig5';$('aiIntro').append(go);
     }).catch(()=>{}); // 问答请求独立返回具体错误；状态只作为进入时的提示。
     if(voiceMode&&(!Recognition||!window.isSecureContext))notify('当前浏览器不支持语音识别，请用本机新版 Chrome、Edge 或直接打字。');
   }
@@ -221,8 +231,8 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
     return `<div class="ai-welcome">
       <div class="ai-hello">
         <div>${icon('spark',15)} <span id="aiModel">${chatModel}</span></div>
-        <h3>今天想吃点什么？</h3>
-        <p id="aiIntro">告诉我口味，我来挑餐。<br>带饭流程也可以问我。</p>
+        <h3>${ride?'这趟准备去哪儿？':'今天想吃点什么？'}</h3>
+        <p id="aiIntro">${ride?'说说时间和位置，帮你比较顺路单、天气和绕行。':'告诉我口味，我来挑餐。<br>带饭流程也可以问我。'}</p>
         <i aria-hidden="true"></i>
       </div>
       <h4>试着问我</h4>
@@ -235,6 +245,8 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
     const question=`<div class="ai-question">${esc(message)}</div>`;
     if(!reply)return question+wait;
     const refs=Array.isArray(reply.sources)?reply.sources.filter(source=>typeof source==='string'&&!sensitive(source)):[];
+    const route=reply.route?.plans.find(p=>p.mode===reply.choice);
+    const link=route&&ride?.visible?btn('useRoute',icon('route',18)+'<b>'+route.ids.length+' 单 · '+route.minutes+' 分钟</b> 查看方案 '+icon('right',15),`data-turn="${i}" class="ai-option routeAI"`):'';
     const cards=(reply.suggestions||[]).map((s,j)=>btn('suggestion',
       `${picture(s.dish)}<span><b>${esc(s.title||s.dish)}</b><small>${esc(s.reason)}</small></span>
         <strong>填入草稿 ${icon('right',14)}</strong>`,
@@ -245,7 +257,7 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
       </div>
       <p>${esc(reply.answer)}</p>
       ${refs.length?`<div class="ai-sources">${icon('book',14)}<span>参考 · ${refs.map(esc).join('、')}</span></div>`:''}
-      ${cards}
+      ${link}${cards}
     </article>`;
   }
   function drawLog(){
@@ -283,7 +295,13 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
     drawLog();
     updateVoice();
     try{
-      const reply=await api('chat',{uid,message,history},view.signal);
+      const context=ride?ride.context():{};
+      const previous=turns.at(-2)?.reply?.route;
+      if(ride&&previous&&!previous.advisory&&previous.rev===context.rev&&/那|换成|再|如果|假如|刚才|还是|能否|下雨|改成|上课|爬坡|绕路/.test(message)){
+        context.prefs=previous.prefs;
+        if(!/实况|天气|下雨|雷暴/.test(message))context.weather=previous.weather.live?'live':previous.weather.code
+      }
+      const reply=await api(ride?'trips/ask':'chat',{uid,message,history,...context},view.signal);
       if(view!==session||!current())return;
       if(reply.mode!==chatModel)throw new Error('未收到指定模型的回复，请检查企业端 AI 配置。');
       if(!reply.answer?.trim()||sensitive(reply.answer)||sensitive(reply.mode))
@@ -615,7 +633,15 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
     const i=Number(el.dataset.index),turn=Number(el.dataset.turn);
     switch(el.dataset.ai){
       case 'close':dialog.close();break;
-      case 'tab':if(mode!==el.dataset.mode)show(el.dataset.mode);break;
+      case 'tab':{
+        const key=el.dataset.mode;
+        if(ride&&key!=='chat'){
+          const next={campus:'根据现在的行程设置，有哪些能按时完成的顺路单？比较三种方案。',sky:'看看现在的天气场景，提醒我路上要注意什么。',steps:'按这次路线帮我列出逐站取送清单，何时要等对方确认？'};
+          if(asking||!next[key])break;
+          const field=$('aiChatInput');field.value=next[key];resize(field);field.focus();notify('问题已填好，发送后获取本次行程建议。');
+        }else if(mode!==key)show(key);
+        break;
+      }
       case 'retry':show(mode);break;
       case 'retryChat':{
         const q=retryQuestion;
@@ -626,6 +652,12 @@ export function setupAssistant({getUser,getConfig,importDraft,canDraft}){
       case 'toChat':show();break;
       case 'send':ask();break;
       case 'prompt':ask(prompts[i][3]);break;
+      case 'useRoute':{
+        const r=turns[turn].reply;
+        if(!ride.apply(r))notify('订单有新进展，请重新询问。');
+        else dialog.close();
+        break;
+      }
       case 'suggestion':draft({text:turns[turn].reply.suggestions[i].text});break;
       case 'play':{
         const playing=speech?.index===turn;

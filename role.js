@@ -1,3 +1,4 @@
+import {setupJourney} from './journey.js';
 import {icon} from './icons.js';
 import {setupAssistant} from './assistant.js';
 const params=new URLSearchParams(location.search);
@@ -33,6 +34,7 @@ function switchUser(uid,view){
  dest.searchParams.set('uid',uid);
  dest.searchParams.set('view',view);
  dest.searchParams.set('scope',scope);
+ if(params.get('hub')==='1' && role===view)dest.searchParams.set('hub','1');
  location.assign(dest)
 }
 function profiles(){
@@ -45,6 +47,7 @@ function profiles(){
 }
 function chooseUser(id){
  if(!P[id])return;
+ if(single&&hub.visible){switchUser(id,role);return}
  if(!embedded){
    const view=S.stage!=='start'?(id===requester()?'customer':'rider'):role;
    switchUser(id,view);return
@@ -54,11 +57,20 @@ function chooseUser(id){
  else return tell('发单前可换发单人；邀请发出后可切换符合条件的接单人。');
  closeDialog();render()
 }
-const canDraft=()=>!!S&&online&&!busy&&!rider&&S.stage==='start';
+const canDraft=()=>!!S&&online&&!busy&&!rider&&(hub.visible||S.stage==='start');
+const hub=setupJourney({
+ getUser:current,config:()=>C,main:()=>S,rider,single,embedded,modal,tell,closeDialog,imageFor,
+ ask:(mode,question)=>openAssistant(mode,question),profile:profiles,guide,history:showHistory
+});
 const openAssistant=setupAssistant({
+ ride:rider?hub:null,
  getUser:()=>current(),getConfig:()=>C,canDraft,
  importDraft:async fields=>{
   if(!canDraft())throw Error('请切到空闲的发单页面，再导入草稿。');
+  if(hub.visible){
+    if(fields.orderNo)throw Error('模拟外卖只在普通发单中导入，以便跨平台查重。');
+    return hub.fill(fields.text)
+  }
   return submit('parse',{scope,...fields},true)
  }
 });
@@ -128,7 +140,7 @@ function preset(p){
 }
 function idle(){
  const p=P[current()];
- return banner('顺路帮带','正在等顺路单','有符合你规则的邀请，我会提醒你。')+
+ return banner('顺路帮带','正在等顺路单','有符合你规则的邀请，我会提醒你。')+hub.launch()+
  '<section class="card"><div class="line"><h2>今天的路线</h2><span class="light">'+icon('pin',14)+'距二食堂 '+p.distance+' m</span></div>'+mapRoute(p)+
  '<div class="travel"><i></i>二食堂<span></span>'+icon('arrow',18)+p.building+'</div></section>'+preset(p)+
  '<div class="note">'+icon('shield',15)+'只接收通过筛选的邀请，由你本人决定。</div>'
@@ -213,14 +225,15 @@ function render(){
  const st=S.stage,me=nm(current());introduction();
  document.body.dataset.uid=current();document.body.dataset.stage=st;document.body.dataset.taskId=S.taskId;document.body.dataset.rev=S.rev;
  $('head').innerHTML='<div class="identity"><i>'+icon(rider?'route':'bowl',21)+'</i><h2>'+title+'</h2>'+button('profile',me+icon('right',12),'profile4','aria-label="切换同学：'+me+'"')+'</div><b class="balance">'+icon('coin',16)+S.balances[current()]+' 虚拟积分</b>';
- $('modes').innerHTML=embedded?'':modesBar();
+ $('modes').innerHTML=embedded||single?'':modesBar();
  $('content').innerHTML=!allowed()?outsideTask():rider&&['start','draft'].includes(st)?idle():st==='start'?home():st==='draft'?draft():st==='matching'?matching():detail();
  $('foot').innerHTML='<div>'+button('assist',icon('spark',15)+'助手','quiet','data-mode="chat"')+button('guide',icon('book',15)+'教程','quiet')+button('audit',icon('receipt',15)+'确认记录','quiet')+
  (!rider&&!embedded&&current()===requester()?act('reset',icon('reset',15)+'重置','quiet'):'')+'</div><small>虚构校园 · '+(rider&&st==='draft'?'等待发单':safe(S.taskId))+'</small>';
+ hub.mount();
  window.scrollTo(0,0)
 }
 function guide(){
- const lines=rider?['在独立学生端点「我要发单」即可切回发单；点姓名可切换虚构同学，不可自接。','只会收到符合主人预设规则的邀请。多个候选可切换，由当前主人本人提出积分和时间，或婉拒。','发单端同意后，再核对地点、时间与虚拟积分。','按实际进度分别确认取餐、到达，再等小满确认收餐、授权转分。','最后给小满评价。']:['独立学生端可随时切换发单、接单；点姓名可换虚构同学。','可以语音提问、选场景模板，或粘贴模拟外卖文字。导入只会生成可编辑的草稿，重复的外卖单号会被拦截。','说清想吃什么、送到哪里、最晚几点和愿意给多少虚拟积分。','核对任务卡再发单。其他豚豚会分别检查自己主人的规则。','收到提议后确认见面地点、时间、积分。等对方复核后才生效。','当面收餐再确认，另一步授权转积分，最后给对方评价。'];
+ const lines=rider?['多单模式：先设起终点、能带几份和返程时间，再选天气。最顺路、最快送达、积分优先可以对比，也可点选必带订单。','点击骑士助手或语音问路，AI 只做建议。发送方案后，每位发单人分别确认，骑士复核才出发。按站核对、交接；若下雨可重算并单独发送提醒。','在独立学生端点「我要发单」即可切回发单；点姓名可切换虚构同学，不可自接。','只会收到符合主人预设规则的邀请。多个候选可切换，由当前主人本人提出积分和时间，或婉拒。','发单端同意后，再核对地点、时间与虚拟积分。','按实际进度分别确认取餐、到达，再等小满确认收餐、授权转分。','最后给小满评价。']:['点「多单互助」可向顺路池发布虚拟菜单需求；从里面查看自己的交接进度，确认见面、收餐和转分。','独立学生端可随时切换发单、接单；点姓名可换虚构同学。','可以语音提问、选场景模板，或粘贴模拟外卖文字。导入只会生成可编辑的草稿，重复的外卖单号会被拦截。','说清想吃什么、送到哪里、最晚几点和愿意给多少虚拟积分。','核对任务卡再发单。其他豚豚会分别检查自己主人的规则。','收到提议后确认见面地点、时间、积分。等对方复核后才生效。','当面收餐再确认，另一步授权转积分，最后给对方评价。'];
  modal(title+' · 新手教程','<ol>'+lines.map(l=>'<li>'+l.replaceAll('小满',who())+'</li>').join('')+'</ol>'+button('close','知道了','primary'))
 }
 function showRules(){
