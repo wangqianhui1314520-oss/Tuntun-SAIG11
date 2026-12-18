@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#5454db">
+<title>企业端 · 运营后台 | 豚豚带饭</title>
+<link rel="stylesheet" href="/ops.css">
+</head>
+<body>
+<header>
+  <div class="top">
+    <span class="mascot" aria-hidden="true"></span>
+    <h1>企业端</h1><span class="role">运营后台</span>
+    <span id="connection" role="status">连接中 · 订单只读</span>
+    <button id="export" title="导出本单 JSON" aria-label="导出本单 JSON" disabled><span data-icon="down"></span><span>导出 JSON</span></button>
+  </div>
+  <nav aria-label="运营工具">
+    <button data-page="monitor" aria-current="page"><span data-icon="route"></span>实时运营</button>
+    <button data-page="history"><span data-icon="receipt"></span>历史订单</button>
+    <button data-page="risk"><span data-icon="shield"></span>风控台</button>
+    <button data-page="library"><span data-icon="book"></span>知识库</button>
+    <button data-page="ai"><span data-icon="spark"></span>AI 配置</button>
+  </nav>
+</header>
+<div id="warning" role="alert" hidden></div>
+<main id="monitor" data-screen>
+  <div class="overview">
+    <section class="card monitor" aria-label="本单运营概览">
+      <div class="hero">
+        <div class="description">
+          <div class="kicker" id="number">实时订单</div>
+          <h2 id="status" aria-live="polite">正在同步</h2>
+          <div id="summary">正在读取本机演示现场…</div>
+          <div id="origin" hidden></div>
+        </div>
+        <div id="radar" aria-hidden="true"></div>
+      </div>
+      <div class="metrics">
+        <div><strong id="online">—</strong>在线豚豚</div>
+        <div><strong id="invites">—</strong>已邀请</div>
+        <div><strong id="passes">—</strong>规则通过</div>
+        <div><strong id="actions">—</strong>主人操作</div>
+      </div>
+    </section>
+    <section class="card audit" aria-label="本单核查">
+      <button class="check" data-view="rules" disabled>
+        <span class="tile" data-icon="friends"></span>
+        <b>规则筛选</b><span id="rules"></span><span data-icon="right"></span>
+      </button>
+      <div id="people"></div>
+      <button class="check" data-view="ledger" disabled>
+        <span class="tile" data-icon="coin"></span>
+        <b>虚拟积分</b><span id="transfer"></span><span data-icon="right"></span>
+      </button>
+    </section>
+  </div>
+  <section class="card auditlog" aria-label="本单记录">
+    <div class="tabs" role="group" aria-label="记录类型">
+      <button aria-pressed="true" data-tab="events">A2A 消息<span id="msgCount">0</span></button>
+      <button aria-pressed="false" data-tab="approvals">主人确认<span id="approveCount">0</span></button>
+      <button id="all" data-view="log" disabled>全部<span data-icon="right"></span></button>
+    </div>
+    <div id="log"></div>
+  </section>
+</main>
+<main id="history" data-screen hidden>
+  <section class="card">
+    <div class="sectionHead">
+      <div><h2>历史订单</h2><p>按筛选结果统计 · 仅双向互评后计为完成</p></div>
+      <button id="historyExport" class="soft" disabled><span data-icon="down"></span>导出 JSON</button>
+    </div>
+    <div class="metrics">
+      <div><strong id="histTotal">—</strong>订单数</div>
+      <div><strong id="histDone">—</strong>已完成</div>
+      <div><strong id="histExternal">—</strong>外卖单</div>
+      <div><strong id="histPoints">—</strong>已转积分</div>
+    </div>
+  </section>
+  <section class="card">
+    <div class="filters">
+      <input type="search" id="historySearch" placeholder="搜索同学、餐品、单号尾号…" aria-label="搜索历史订单">
+      <select id="historyStage" aria-label="按订单进度筛选"><option value="">所有进度</option></select>
+      <select id="historySource" aria-label="按订单来源筛选"><option value="">所有来源</option></select>
+    </div>
+    <div id="historyList" class="recordList"></div>
+  </section>
+</main>
+<main id="risk" data-screen hidden>
+  <section class="card">
+    <div class="sectionHead">
+      <div><h2>风控台</h2><p>仅展示拦截原因，不记录原始输入。</p></div>
+      <span class="count" id="riskCount"></span>
+    </div>
+    <div class="guardrails">
+      <article><span class="badge" data-icon="receipt"></span><div><b>外卖单号去重</b><p>同一笔外卖请勿重复发布。仅展示订单尾号。</p></div></article>
+      <article><span class="badge ok" data-icon="shield"></span><div><b>本人接单，禁止转包</b><p>拦截代接、转包和站外引流，避免第三方介入。</p></div></article>
+    </div>
+  </section>
+  <section class="card">
+    <div class="filters">
+      <h3>拦截记录</h3>
+      <select id="riskKind" aria-label="按风险类型筛选">
+        <option value="">全部类型</option>
+      </select>
+    </div>
+    <div id="riskList" class="recordList"></div>
+  </section>
+</main>
+<main id="library" data-screen hidden>
+  <section class="card editorCard">
+    <div class="sectionHead">
+      <div><h2>接入新资料</h2><p>导入资料 → 整理去重 → 人工确认发布</p></div>
+      <button class="soft" id="example"><span data-icon="spark"></span>填入示例</button>
+    </div>
+    <form id="intake" class="pad">
+      <input id="file" type="file" accept=".txt,.md,.csv,.json" hidden>
+      <div class="inline">
+        <input id="source" aria-label="资料来源" maxlength="80" placeholder="资料来源 · 默认手动录入">
+        <button id="browse" class="soft" type="button"><span data-icon="plus"></span>导入文件</button>
+      </div>
+      <p class="hint">UTF-8 编码 · TXT / MD / CSV / JSON。表格用“标题、正文”列，JSON 用 title、content 字段。</p>
+      <textarea aria-label="待整理资料" id="raw" required maxlength="12000" rows="5" placeholder="粘贴虚构校园资料，每条一行。&#10;例如：午餐窗口：二食堂南侧窗口中午 12:00 开始取餐。"></textarea>
+      <p class="hint"><span id="charCount">0</span> / 12000 字 · 每批最多 24 条。请勿导入个人信息、真实订单或密钥。</p>
+      <p class="hint" id="organizerMode">整理时会向 DeepSeek V4.1 Flash 发送标题与正文，请先核对内容。</p>
+      <button class="primary wide" id="organize"><span data-icon="spark"></span>一键智能整理</button>
+      <p class="notice" id="intakeNote" role="status" hidden></p>
+    </form>
+    <form id="preview" class="pad" hidden>
+      <h3 id="previewTitle"></h3>
+      <p class="hint">核对来源、内容与标签，勾选要发布的词条。发布后即可供 AI 检索。</p>
+      <div id="drafts"></div>
+      <div class="inline">
+        <button type="button" class="soft" id="discard">取消</button>
+        <button class="primary" id="publish"><span data-icon="done"></span>确认发布</button>
+      </div>
+      <p class="notice" id="publishNote" role="status" hidden></p>
+    </form>
+  </section>
+  <section class="card">
+    <div class="sectionHead">
+      <div><h2>校园知识库</h2><p id="kbCount">正在读取已发布词条…</p></div>
+      <button class="soft" id="kbRefresh"><span data-icon="reset"></span>刷新</button>
+    </div>
+    <div class="filters">
+      <input type="search" id="kbSearch" aria-label="搜索知识库" placeholder="搜索标题、内容、来源、标签">
+      <select id="kbTopic" aria-label="按分类筛选"><option value="">全部分类</option></select>
+    </div>
+    <p class="notice" id="kbNote" role="status" hidden></p>
+    <div id="kbList" class="recordList"></div>
+  </section>
+</main>
+<main id="ai" data-screen hidden>
+  <section class="card">
+    <div class="sectionHead">
+      <div><h2>DeepSeek 配置</h2><p id="modelName">正在读取服务状态…</p></div>
+      <button class="soft" id="aiRefresh"><span data-icon="reset"></span>查询状态</button>
+    </div>
+    <form id="keyForm" class="pad" autocomplete="off">
+      <div class="inline"><span id="keyState">加载中</span><button class="soft" id="testKey" type="button" disabled>测试连接</button></div>
+      <p class="hint" id="lastCall" hidden></p>
+      <label for="apiKey">API Key</label>
+      <input type="password" id="apiKey" placeholder="输入 sk- 开头的密钥" required maxlength="150" autocomplete="new-password" autocapitalize="off" spellcheck="false">
+      <p class="hint">只提交给本机演示服务。手动配置仅在本次服务运行期间有效，不在网页中回显或保存。测试连接会发起一次模型请求。</p>
+      <div class="inline">
+        <button class="primary" id="saveKey">保存配置</button>
+        <button class="soft danger" id="removeKey" type="button" disabled>移除密钥</button>
+      </div>
+      <p class="notice" id="aiNote" role="status" hidden></p>
+    </form>
+  </section>
+  <section class="card">
+    <div class="sectionHead"><div><h2>AI 如何使用知识库？</h2><p>模型提供建议，由人决定是否采纳。</p></div></div>
+    <div class="guardrails">
+      <article><span class="badge" data-icon="book"></span><div><b>资料整理</b><p>对话、选餐和资料分类都使用 DeepSeek V4.1 Flash。模型请求失败时显示原因，不生成替代答案。确认发布前请核对分类与标签。</p></div></article>
+      <article><span class="badge" data-icon="spark"></span><div><b>问答范围</b><p>启用后，问题、最近三轮对话、近期菜名、备选菜名和相关已发布知识会发送给 DeepSeek。请只用虚构数据。</p></div></article>
+      <article><span class="badge ok" data-icon="shield"></span><div><b>人工把关</b><p>只有确认发布的词条可供问答检索。AI 不能代替本人接单、确认交接或转出积分。</p></div></article>
+    </div>
+    <button class="soft jump" id="openLibrary">前往知识库<span data-icon="right"></span></button>
+  </section>
+</main>
+<footer>虚构校园 · 订单只读 · 仅使用虚拟积分</footer>
+<dialog aria-labelledby="dialogTitle" id="panel">
+  <div class="dialogTop">
+    <button data-back hidden aria-label="返回全部记录"><span data-icon="right"></span></button>
+    <h2 id="dialogTitle"></h2>
+    <button data-close aria-label="关闭"><span data-icon="close"></span></button>
+  </div>
+  <div id="detail"></div>
+</dialog>
+<script type="module" src="/ops.js"></script>
+</body>
+</html>

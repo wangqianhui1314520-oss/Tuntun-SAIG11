@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TUNTUN/1.0 校园带饭消息",
+  "description": "每条豚豚消息独立校验。启用 date-time 格式校验；角色、授权与历史条件由接收端检查。",
+  "type": "object",
+  "required": ["v", "id", "taskId", "from", "to", "type", "at", "body"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const":"1.0"},
+    "id": {"$ref":"#/$defs/id"},
+    "taskId": {"$ref":"#/$defs/id"},
+    "from": {"$ref":"#/$defs/agent"},
+    "to": {"$ref":"#/$defs/agent"},
+    "type": {"enum":["task.invite","rule.pass","rule.reject","offer.decline","task.cancel","offer.propose","offer.accept","deal.confirm","meal.picked","meal.arrived","points.settle","review.submit"]},
+    "at": {"type":"string","format":"date-time","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"},
+    "body": {"type":"object"}
+  },
+  "oneOf": [
+    {"properties":{"type":{"const":"task.invite"},"body":{"$ref":"#/$defs/card"}}},
+    {"properties":{"type":{"const":"rule.pass"},"body":{"$ref":"#/$defs/pass"}}},
+    {"properties":{"type":{"enum":["rule.reject","offer.decline","task.cancel"]},"body":{"$ref":"#/$defs/negative"}}},
+    {"properties":{"type":{"enum":["offer.propose","offer.accept","deal.confirm"]},"body":{"$ref":"#/$defs/agreement"}}},
+    {"properties":{"type":{"enum":["meal.picked","meal.arrived"]},"body":{"$ref":"#/$defs/meeting"}}},
+    {"properties":{"type":{"const":"points.settle"},"body":{"$ref":"#/$defs/settlement"}}},
+    {"properties":{"type":{"const":"review.submit"},"body":{"$ref":"#/$defs/review"}}}
+  ],
+  "not": {
+    "description": "不允许把消息发给自己。",
+    "anyOf": [
+      {"properties":{"from":{"const":"s01"},"to":{"const":"s01"}}},
+      {"properties":{"from":{"const":"s02"},"to":{"const":"s02"}}},
+      {"properties":{"from":{"const":"s03"},"to":{"const":"s03"}}},
+      {"properties":{"from":{"const":"s04"},"to":{"const":"s04"}}},
+      {"properties":{"from":{"const":"s05"},"to":{"const":"s05"}}},
+      {"properties":{"from":{"const":"s06"},"to":{"const":"s06"}}},
+      {"properties":{"from":{"const":"s07"},"to":{"const":"s07"}}},
+      {"properties":{"from":{"const":"s08"},"to":{"const":"s08"}}},
+      {"properties":{"from":{"const":"s09"},"to":{"const":"s09"}}},
+      {"properties":{"from":{"const":"s10"},"to":{"const":"s10"}}},
+      {"properties":{"from":{"const":"s11"},"to":{"const":"s11"}}},
+      {"properties":{"from":{"const":"s12"},"to":{"const":"s12"}}},
+      {"properties":{"from":{"const":"s13"},"to":{"const":"s13"}}},
+      {"properties":{"from":{"const":"s14"},"to":{"const":"s14"}}},
+      {"properties":{"from":{"const":"s15"},"to":{"const":"s15"}}},
+      {"properties":{"from":{"const":"s16"},"to":{"const":"s16"}}},
+      {"properties":{"from":{"const":"s17"},"to":{"const":"s17"}}},
+      {"properties":{"from":{"const":"s18"},"to":{"const":"s18"}}},
+      {"properties":{"from":{"const":"s19"},"to":{"const":"s19"}}},
+      {"properties":{"from":{"const":"s20"},"to":{"const":"s20"}}},
+      {"properties":{"from":{"const":"s21"},"to":{"const":"s21"}}},
+      {"properties":{"from":{"const":"s22"},"to":{"const":"s22"}}},
+      {"properties":{"from":{"const":"s23"},"to":{"const":"s23"}}},
+      {"properties":{"from":{"const":"s24"},"to":{"const":"s24"}}}
+    ]
+  },
+  "$defs": {
+    "id": {"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-zA-Z0-9_-]+$","not":{"pattern":"[^a-zA-Z0-9_-]"}},
+    "agent": {"type":"string","minLength":3,"maxLength":3,"pattern":"^s(0[1-9]|1[0-9]|2[0-4])$"},
+    "clock": {"type":"string","minLength":5,"maxLength":5,"pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+    "points": {"type":"integer","minimum":1,"maximum":30},
+    "place": {"type":"string","enum":["3号楼大堂","5号楼门口","图书馆东门","实验楼大厅","体育馆南门"]},
+    "reason": {"type":"string","minLength":1,"pattern":"\\S"},
+    "item": {"type":"string","maxLength":160,"description":"标准菜单名 × 份数（可选口味）。同一口味不能重复；服务端另校验 parse(item)[\"item\"] == item。","pattern":"^(照烧鸡腿饭|鸡腿饭|牛肉面|热干面|黄焖鸡|黄焖鸡米饭|黄焖鸡饭|番茄炒蛋|番茄炒蛋饭|番茄炒蛋盖饭|三鲜豆皮|牛肉饭|鸡排饭|鱼香肉丝饭|青椒肉丝饭|宫保鸡丁饭|鸡蛋炒饭|蛋炒饭|麻辣烫) × [1-9][0-9]?(?:（(?:不要辣椒?|不加辣|不吃辣|不辣|微辣|少辣|中辣|加辣|少油|少盐|(?:不要|不加|去)(?:香菜|葱花?|洋葱|蒜)|加饭)(?:、(?:不要辣椒?|不加辣|不吃辣|不辣|微辣|少辣|中辣|加辣|少油|少盐|(?:不要|不加|去)(?:香菜|葱花?|洋葱|蒜)|加饭))*）)?(?![\\s\\S])"},
+    "card": {"type":"object","required":["item","place","deadline","points"],"additionalProperties":false,
+      "properties": {"item":{"$ref":"#/$defs/item"},"place":{"$ref":"#/$defs/place"},"deadline":{"$ref":"#/$defs/clock"},"points":{"$ref":"#/$defs/points"}}
+    },
+    "pass": {"type":"object","required":["eta","reason"],"additionalProperties":false,
+      "properties": {"eta":{"$ref":"#/$defs/clock"},"reason":{"$ref":"#/$defs/reason"}}
+    },
+    "negative": {"type":"object","required":["reason"],"additionalProperties":false,
+      "properties": {"reason":{"$ref":"#/$defs/reason"}}
+    },
+    "agreement": {"type":"object","required":["points","place","eta"],"additionalProperties":false,
+      "properties": {"points":{"$ref":"#/$defs/points"},"place":{"$ref":"#/$defs/place"},"eta":{"$ref":"#/$defs/clock"}}
+    },
+    "meeting": {"type":"object","required":["place"],"additionalProperties":false,
+      "properties": {"place":{"$ref":"#/$defs/place"}}
+    },
+    "settlement": {"type":"object","required":["points"],"additionalProperties":false,
+      "properties": {"points":{"$ref":"#/$defs/points"}}
+    },
+    "review": {"type":"object","required":["stars","tag"],"additionalProperties":false,
+      "properties": {"stars":{"type":"integer","minimum":1,"maximum":5},"tag":{"enum":["准时送达","沟通顺畅","认真负责","还可改进"]}}
+    }
+  }
+}
