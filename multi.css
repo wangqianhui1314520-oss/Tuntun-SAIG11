@@ -1,7 +1,0 @@
-.progress{display:flex;flex-wrap:wrap;gap:6px;padding:7px 0}
-#owners{display:flex;align-items:center;gap:6px;font-size:13px;flex-wrap:wrap}
-#owners button{font-weight:600;background:white;border:1px solid #dce2e6;padding:7px 10px}
-#owners .on{background:#ffda52;border-color:#edb706}
-#next{font-size:14px}
-@media(max-width:750px){.bar nav{font-size:12px}.brand{font-size:14px}.brand i{display:none}nav a,nav button{padding:6px 5px}.progress{min-height:70px}#next{font-size:12px}#owners{font-size:12px}#owners button{padding:3px 8px}}
-@media(max-width:390px){.bar nav a[target]{display:none}}

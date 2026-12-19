@@ -2,26 +2,18 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#ffcf27">
-<title>豚豚带饭 · 校园互助</title>
-<link rel="stylesheet" href="/style.css">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f3f7fe">
+<script>try{var t=localStorage.getItem('tuntun-theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');document.documentElement.dataset.theme=t==='dark'?'dark':'light'}catch(e){}</script>
+<title>豚豚 · AI 同伴</title>
+<link rel="icon" href="/tuntun.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/theme.css">
+<script src="/app.js" defer></script>
+<script src="/theme.js" defer></script>
 </head>
 <body>
-<header><div class="frame top">
-<a class="brand" href="#main"><span><i class="porpoise" aria-hidden="true"></i></span>豚豚带饭</a>
-<nav aria-label="主导航"><button data-do="home" class="current">带饭首页</button><button data-do="peers">同学档案</button><button data-do="log">协同消息<span id="count" hidden></span></button></nav>
-<div class="controls"><button data-do="tutorial"><span data-icon="book"></span>新手教程</button><span class="divide"></span><button data-do="timer" title="开始或暂停五分钟演示计时"><span data-icon="timer"></span><span id="timer">05:00</span></button><button data-do="restart" title="重置本次演示"><span data-icon="reset"></span>重置</button></div>
-</div></header>
-<main id="main" class="frame">
-<div class="context"><div><span data-icon="pin"></span><b>虚拟校园 · 二食堂</b><span class="divide"></span><span>午餐时段</span></div><div class="net"><i class="led"></i><span id="online">正在连接…</span><span class="divide"></span><span data-icon="coin"></span><b id="funds">虚拟积分</b></div></div>
-<div id="banner"></div>
-<div id="lesson" aria-label="首次使用教程" aria-live="polite" hidden></div>
-<div id="rail" aria-label="当前进度"></div>
-<div id="board"><noscript>请使用支持 JavaScript 的浏览器。</noscript></div>
-<footer><span>武汉市青年卡 · 豚豚　 /　 #11　校园互助演示　 ·　 全部为虚构数据</span><div><button data-do="audit"><span data-icon="shield"></span>主人确认记录</button><button data-do="save"><span data-icon="down"></span>导出本单 JSON</button></div></footer>
-</main>
-<dialog id="modal" aria-labelledby="modalTitle"><div class="dialogTop row"><h2 id="modalTitle"></h2><button id="close" data-do="close" aria-label="关闭">×</button></div><div id="content"></div></dialog>
-<div role="status" id="toast" hidden></div>
-<script type="module" src="/app.js"></script>
+<div id="app"><div class="loader"><img width="76" height="66" src="/tuntun.svg" alt="豚豚"><p>正在连接…</p></div></div>
+<dialog id="modal" aria-labelledby="modal-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
 </body></html>

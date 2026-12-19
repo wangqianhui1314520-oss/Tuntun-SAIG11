@@ -1,382 +1,273 @@
-"""Local-only demo server. --open: one wall. --windows: three standalone roles."""
+"""Start one account service, local by default. No token or key goes in URLs."""
+from __future__ import annotations
 import argparse
+from contextlib import asynccontextmanager
+import hmac
 import json
+import logging
 import os
-import sqlite3
-from trips import Trips
-from routing import NODES, EDGES
-from rider_ai import advise
-from smart import DeepSeek, RemoteError, templates, reply
-from kb import Knowledge
-from receipt import receipt
-from concurrent.futures import TimeoutError as FutureTimeoutError
-from http.client import HTTPConnection, HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Timer
-from urllib.parse import parse_qs, urlsplit
-from engine import A, Engine, MENU, PLACES, TAGS, PEOPLE, NEAR, Problem, need
+import socket
+import threading
+import webbrowser
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
+import uvicorn
+
+from accounts import Core, Changed, NeedLogin, Throttled, TTL
+from editions import EDITION, default_port, validate
+from user_model import UserModel
+from suite import Suite, EditionDenied
+from pilot import Pilot
+import enterprise
+
 
 ROOT = Path(__file__).resolve().parent
-DEMO_VERSION = "5.0"
-DEFAULT_PORT = 8715
-PAGES = {"/":"wall.html", "/classic":"index.html", "/customer":"role.html",
-         "/multi":"multi.html", "/student":"role.html", "/rider":"role.html", "/admin":"ops.html"}
-ASSETS = {"index.html":"text/html; charset=utf-8","app.js":"text/javascript; charset=utf-8",
-          "style.css":"text/css; charset=utf-8","lunch.png":"image/png","tuntun.png":"image/png",
-          "menu.png":"image/png","tutorial.js":"text/javascript; charset=utf-8",
-          "icons.js":"text/javascript; charset=utf-8",
-          "message.schema.json":"application/json; charset=utf-8","protocol":"text/plain; charset=utf-8"}
-ASSETS["assistant.css"]="text/css; charset=utf-8"
-ASSETS["assistant.js"]="text/javascript; charset=utf-8"
-for name in ("campus-map","journey","dispatch"):
-    ASSETS[name+".css"]="text/css; charset=utf-8"
-    ASSETS[name+".js"]="text/javascript; charset=utf-8"
-ASSETS["trips-protocol"]="text/plain; charset=utf-8"
-for name in ("wall","role","ops","multi"):
-    for ext,mime in (("html","text/html"),("js","text/javascript"),("css","text/css")):
-        ASSETS[name+"."+ext] = mime+"; charset=utf-8"
-
-BUY = "/api/customer/act"
-BRING = "/api/rider/act"
-ALLOWED = {
-    BUY: {"parse","supplement","publish","accept","receive","settle","rate","cancel","retry","reset"},
-    BRING: {"propose","decline","confirm","pickup","arrive","rate","cancel"},
-}
+ASSETS = {"": "plus.html", "companion": "index.html", "enterprise": "plus.html"}
+ASSETS.update({name:name for name in (
+    "app.js","app.css","tuntun.svg","diary-pet.svg","one.js","one.css","message.schema.json","plus.js","plus.css","campus.svg",
+    "icons.js","escrow.js","credit.js","diary.js","escrow.css","credit.css","diary.css",
+    "market.css","market.js","pilot.css","pilot.js","enterprise.js","enterprise.css",
+    "lucide-license.txt","theme.js","theme.css")})
+# Each source edition contains just its entry pages, art and module bundles.
+for key in ("menu.png", "rider.png", "rice.png"):
+    ASSETS[key] = key
+ASSETS = {name:path for name,path in ASSETS.items()
+          if (ROOT/path).is_file() and not (ROOT/path).is_symlink()}
+MIME = {".json":"application/json",".js":"text/javascript", ".css":"text/css", ".html":"text/html", ".svg":"image/svg+xml",
+        ".png":"image/png", ".webp":"image/webp", ".txt":"text/plain"}
+MAX_BYTES = 16384
 
 
-def check_role(route, command, source, core):
-    """Local role separation, not user authentication. Non-browser clients can omit Referer."""
-    need(route!="/api/admin/act" and source not in ("/admin","/ops.html"),"企业端只读。",403)
-    if source is not None:
-        if source=="/student":
-            need(route in ALLOWED,"请在学生端提交。",403)
-        elif source in ("/","/wall.html"):
-            need(route==BUY and isinstance(command,dict) and command.get("action")=="reset",
-                 "请在对应的角色窗口操作。",403)
-        else:
-            pages={"/customer":BUY, "/rider":BRING, "/classic":"/api/act", "/index.html":"/api/act"}
-            need(pages.get(source)==route, "请在对应的角色窗口操作。",403)
-    if route not in ALLOWED:
-        return
-    need(isinstance(command,dict) and {"rev","taskId","owner","action"} <= command.keys(),
-         "操作必须包含任务号、版本、主人和动作。")
-    need(isinstance(command["taskId"],str) and bool(command["taskId"]) and type(command["rev"]) is int,
-         "请核对任务号与版本。")
-    action,owner=command["action"],command["owner"]
-    need(isinstance(action,str) and action in ALLOWED[route], "该操作不属于当前角色。",403)
-    need(isinstance(owner,str) and any(p["id"]==owner for p in PEOPLE),"请从虚构同学中选择。",403)
-    requester=core.data["requester"]
-    if route==BUY:
-        need((action=="parse" and core.data["stage"]=="start") or owner==requester,"仅发单人可操作。",403)
-    elif action not in ("propose","decline"):
-        need(owner==core.data["helper"] and owner!=requester,"仅本单帮带人可操作。",403)
-    # Engine gates the exact helper/eligible set, stage, task and revision in one lock.
+def data_file(demo=False, edition=EDITION):
+    folder = Path(os.environ.get("TUNTUN_ONE_DATA") or
+                  Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "TuntunONE")
+    folder = folder.expanduser().resolve() / validate(edition)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder / ("demo.sqlite3" if demo else "plus.sqlite3")
 
 
-def unique_fields(pairs):
-    """Repeated JSON keys would make e.g. two owner values silently become one."""
-    obj = dict(pairs)
-    need(len(obj)==len(pairs), "JSON 字段重复，请只提供一份确认信息。")
-    return obj
+def failure(text, status=400):
+    return JSONResponse({"error": text}, status_code=status)
 
 
-def reject_constant(value):
-    raise Problem("JSON 不能包含非有限数值。")
+def identity(edition, demo):
+    return {"product": "TuntunONE", "edition": edition, "demo": demo}
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self,*args):
-        pass
+def create_app(database=None, model=None, *, origin="http://127.0.0.1:8130", invite="", demo=False, edition=EDITION):
+    validate(edition)
+    url = urlsplit(origin)
+    secure = url.scheme == "https"
+    if (url.scheme not in ("http", "https") or url.path or url.query or url.fragment
+        or url.username or not url.hostname or (not secure and url.hostname not in ("localhost","127.0.0.1"))):
+        raise ValueError("服务地址应为本机地址或完整 HTTPS 域名，不含路径。")
+    if secure and demo:
+        raise ValueError("演示版只允许在本机运行。")
+    cookie = "__Host-tuntun" if secure else ("tuntun_demo_" if demo else "tuntun_plus_") + edition + "_" + str(url.port or 80)
 
-    def respond(self,data,status=200,ctype="application/json; charset=utf-8"):
-        if not isinstance(data,bytes):
-            data=json.dumps(data,ensure_ascii=False,allow_nan=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type",ctype)
-        self.send_header("Content-Length",str(len(data)))
-        self.send_header("Cache-Control","no-store")
-        self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("Referrer-Policy","same-origin")
-        ancestors="'self'" if self.path.partition("?")[0] in ("/customer","/rider","/student","/admin") else "'none'"
-        self.send_header("Content-Security-Policy","default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                         "object-src 'none'; frame-ancestors "+ancestors+"; base-uri 'none'")
-        self.end_headers()
-        self.wfile.write(data)
+    def session_cookie(req):
+        # Separate login slots on one origin. The header selects a session, never a role.
+        return cookie + "_ops" if req.headers.get("x-tuntun-surface") == "enterprise" else cookie
 
-    def handle_api(self,method):
-        route=urlsplit(self.path).path
-        host=self.headers.get("Host","")
-        port=self.server.server_port
-        need(host in ("127.0.0.1:"+str(port),"localhost:"+str(port)), "演示仅供本机访问。",403)
-        core=self.server.engine
-        if method=="GET":
-            if route=="/api/state":
-                query=parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                with core.lock:
-                    if (query.get("rev")==[str(core.rev)]
-                            and ("taskId" not in query or query["taskId"]==[core.data["taskId"]])):
-                        data={"rev":core.rev,"online":sum(t.is_alive() for t in core.peers.values())}
-                    else:
-                        data=core.state()
-                return self.respond(data)
-            if route=="/api/config":
-                return self.respond(dict(people=PEOPLE,menu=MENU,places=PLACES,tags=TAGS,near=NEAR,
-                                         demoVersion=DEMO_VERSION))
-            if route=="/api/campus":
-                return self.respond(dict(nodes=NODES,edges=EDGES))
-            if route=="/api/trips":
-                query=parse_qs(urlsplit(self.path).query)
-                uid=query.get("uid",[""])[0]
-                ref=urlsplit(self.headers.get("Referer",""))
-                if uid=="admin":
-                    need(ref.path in ("/admin","/ops.html") and ref.netloc==host,"请从企业端查看。",403)
-                else:
-                    need(any(p["id"]==uid for p in PEOPLE),"请选择虚构同学。",403)
-                    if ref.path=="/student":
-                        need(uid==parse_qs(ref.query).get("uid",["s01"])[0],"请切换至对应同学。",403)
-                view=self.server.trips.state(uid)
-                return self.respond(dict(rev=view["rev"]) if query.get("rev")==[str(view["rev"])] else view)
-            if route=="/api/templates":
-                return self.respond(dict(items=templates()))
-            if route=="/api/history":
-                uid=parse_qs(urlsplit(self.path).query).get("uid",[""])[0]
-                return self.respond(dict(orders=core.history(uid)))
-            if route=="/api/ai/status":
-                return self.respond(self.server.ai.status())
-            if route in ("/api/records","/api/kb"):
-                ref=urlsplit(self.headers.get("Referer",""))
-                need(not ref.path or ref.path in ("/admin","/ops.html"),"请从企业端查看。",403)
-                if route=="/api/kb":
-                    return self.respond(dict(items=self.server.kb.list()))
-                return self.respond(dict(orders=core.history(),risks=core.risks()))
-            filename=PAGES.get(route,route[1:])
-            if filename in ASSETS:
-                path=ROOT/{"protocol":"协议.md","trips-protocol":"多单协议.md"}.get(filename,filename)
-                if path.is_file():
-                    return self.respond(path.read_bytes(),ctype=ASSETS[filename])
-            raise Problem("路径不存在。",404)
-        origin=self.headers.get("Origin")
-        need(not origin or origin=="http://"+host,"请在本机演示页面提交。",403)
-        source=None
-        ref=self.headers.get("Referer")
-        if ref:
-            parsed=urlsplit(ref)
-            need(parsed.scheme=="http" and parsed.netloc==host,"请在本机演示页面提交。",403)
-            source=parsed.path
-        need(self.headers.get_content_type()=="application/json","请使用 application/json。")
-        n=int(self.headers.get("Content-Length","0"))
-        need(0<n<=(131072 if route.startswith("/api/kb/") else 16384),"JSON 数据长度无效。")
-        command=json.loads(self.rfile.read(n).decode("utf-8"),
-                           object_pairs_hook=unique_fields, parse_constant=reject_constant)
-        if route in ("/api/trips/parse","/api/trips/plan","/api/trips/act","/api/trips/ask"):
-            need(isinstance(command,dict),"请提交 JSON 对象。")
-            need(source in (None,"/student","/rider","/customer"),"多单操作只在学生端进行。",403)
-            uid=command.get("uid")
-            need(any(p["id"]==uid for p in PEOPLE),"请选择虚构同学。",403)
-            if source=="/student":
-                account=parse_qs(parsed.query)
-                need(uid==account.get("uid",["s01"])[0],"请切换至对应同学。",403)
-                if route.endswith("/act"):
-                    role=account.get("view",["customer"])[0]
-                    action=command.get("action")
-                    if action=="rate":command["role"]=role
-                    need(action in (("propose","start","cancel","step","rate","notify","reset") if role=="rider"
-                                    else ("create","withdraw","accept","decline","receive","settle","rate")),
-                         "请在对应身份下确认。",403)
-            elif source:
-                need(route.endswith("/ask") and source=="/rider","请在独立学生端操作。",403)
-            trips=self.server.trips
+    @asynccontextmanager
+    async def lifespan(app):
+        core = Core(database if database is not None else data_file(demo, edition), model if model is not None else UserModel())
+        app.state.core = core
+        try:
+            suite = app.state.suite = Suite(core, demo, edition)
             try:
-                if route.endswith("/parse"):
-                    from language import parse
-                    from smart import private
-                    text=command.get("text")
-                    need(isinstance(text,str) and 1<=len(text)<=200 and not private(text),"只填写虚构需求，最多 200 字。")
-                    core.check_text(text,uid,action="parse",allow_order=False)
-                    return self.respond(parse(text))
-                if route.endswith("/ask"):
-                    return self.respond(advise(self.server,command))
-                return self.respond(trips.act(command) if route.endswith("/act") else trips.plan(command))
-            except RemoteError as e:
-                raise Problem(str(e),502) from None
-            except ValueError as e:
-                raise Problem(str(e)) from None
-        if route in ("/api/chat","/api/import","/api/kb/save","/api/kb/delete","/api/kb/organize","/api/ai/key","/api/ai/test"):
-            need(isinstance(command,dict),"请求须为 JSON 对象。")
-            ai,kb=self.server.ai,self.server.kb
-            try:
-                if route in ("/api/chat","/api/import"):
-                    need(source is None or source in ("/student","/customer","/rider"),"请从学生端打开。",403)
-                    if route=="/api/import":
-                        return self.respond(receipt(core,command))
-                    uid=command.get("uid")
-                    need(isinstance(uid,str) and any(p["id"]==uid for p in PEOPLE),"请选择虚构同学。")
-                    if getattr(ai,"shared",False):
-                        return self.respond(ai.meal(core,kb,command))
-                    return self.respond(reply(ai,core,kb,uid,command.get("message"),command.get("history",[])))
-                need(source in ("/admin","/ops.html"),"只有本机企业端可以管理知识和配置。",403)
-                if route=="/api/ai/key":
-                    return self.respond(ai.configure(command.get('key')))
-                if route=="/api/ai/test":
-                    return self.respond(ai.test())
-                if route=="/api/kb/organize":
-                    if getattr(ai,"shared",False):
-                        return self.respond(ai.organize(kb,command))
-                    items=kb.organize(command.get("text"),command.get("source"),ai.ask)
-                    return self.respond(dict(items=items,mode=items.mode))
-                items=kb.save(command.get("items")) if route.endswith("/save") else kb.delete(command.get("id"))
-                return self.respond(dict(items=items))
-            except RemoteError as e:
-                raise Problem(str(e),502) from None
-            except ValueError as e:
-                raise Problem(str(e)) from None
-        with core.lock:
-            check_role(route,command,source,core)
-            if route=="/api/act" or route in ALLOWED:
-                snapshot=core.action(command)
-                return self.respond(snapshot)
-        if route=="/api/a2a":
+                app.state.pilot = Pilot(suite)
+                yield
+            finally:
+                suite.close()
+        finally:
+            core.close()
+
+    app = FastAPI(title="豚豚", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def constraints(req: Request, call_next):
+        if req.headers.get("host","").lower() != url.netloc.lower():
+            return failure("请使用服务指定的网址。",403)
+        if req.headers.get("origin", origin) != origin:
+            return failure("来源与本站不一致。",403)
+        if req.headers.get("sec-fetch-site") == "cross-site" and req.url.path.startswith("/api/"):
+            return failure("请从本站操作。",403)
+        response = await call_next(req)
+        response.headers.update({
+            "Cache-Control":"no-store",
+            "Content-Security-Policy":("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                                      "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+            "X-Content-Type-Options":"nosniff", "Referrer-Policy":"no-referrer",
+            "Permissions-Policy":"camera=(), microphone=(), geolocation=()",
+        })
+        return response
+
+    @app.get("/api/state")
+    def state(req: Request):
+        info = req.app.state.core.state(req.cookies.get(session_cookie(req)))
+        info["inviteRequired"] = bool(invite)
+        info["demo"] = demo
+        info["edition"] = edition
+        return info
+
+    @app.get("/api/plus")
+    def suite_state(req: Request):
+        return req.app.state.pilot.view(req.cookies.get(session_cookie(req)), bool(invite))
+
+    @app.get("/api/instance")
+    def instance():
+        return identity(edition, demo)
+
+    def perform(req, action, body):
+        core = req.app.state.core
+        token = req.cookies.get(session_cookie(req))
+        expected = req.headers.get("x-tuntun-user","")
+        ip = req.client.host if req.client else "local"
+        newtoken = None
+        result = {}
+        if demo and action in ("register","login","password"):
+            raise ValueError("体验库仅支持虚构身份切换。请使用账号版管理账号。")
+        if action=="demo":
+            core.allow(ip,"demo",100,60)
+            newtoken = req.app.state.suite.switch_demo(token,body)
+        elif action.startswith("enterprise/"):
+            result = enterprise.command(req.app.state.suite, token, expected, action[11:], body)
+        elif action.startswith("pilot/"):
+            result = req.app.state.pilot.command(token, expected, action[6:], body)
+        elif action.startswith(("dispatch/","guard/","escrow/","credit/","diary/","insight/")):
+            result = req.app.state.suite.command(token,expected,action,body)
+        elif action in ("register","login"):
+            if action=="register" and invite:
+                core.allow(ip,"invite",20,300)
+                value = body.get("invite")
+                if type(value) is not str or not hmac.compare_digest(value.encode(),invite.encode()):
+                    raise ValueError("邀请码不正确，请联系邀请人。")
+            newtoken = core.authenticate(action,body,ip,token)
+        elif action == "password":
             with core.lock:
-                result=core.probe(command)
-            return self.respond(result)
-        raise Problem("接口不存在。",404)
-
-    def dispatch(self,method):
-        try:
-            self.handle_api(method)
-        except Problem as err:
-            self.respond(dict(error=str(err)),err.code)
-        except sqlite3.Error:
-            self.respond(dict(error="本地数据暂时未就绪，请稍后刷新。"),503)
-        except (ValueError,UnicodeError,TypeError,RecursionError):
-            self.respond(dict(error="无效的 JSON 或参数。"),400)
-        except (TimeoutError, FutureTimeoutError):
-            self.respond(dict(error="豚豚暂时没有回应，请同步本单后再操作。"),503)
-        except (ConnectionResetError,BrokenPipeError,ConnectionAbortedError):
-            pass
-
-    def do_GET(self):
-        self.dispatch("GET")
-
-    def do_POST(self):
-        self.dispatch("POST")
-
-
-class CampusServer(ThreadingHTTPServer):
-    # On Windows SO_REUSEADDR can bind a second live listener on the same port.
-    # That would create two different orders behind one URL instead of reusing V3.
-    allow_reuse_address = os.name != "nt"
-    # Accommodate a few simultaneous tabs and their static assets during a demo.
-    request_queue_size=32
-
-    def server_close(self):
-        super().server_close()
-        if hasattr(self,"kb"):
-            self.kb.close()
-        if hasattr(self,"engine"):
-            self.engine.close()
-
-
-def data_dir():
-    folder=Path(os.environ.get('LOCALAPPDATA',Path.home()))/'TuntunA2ADemo'/'V50'
-    folder.mkdir(parents=True,exist_ok=True)
-    return folder
-
-
-def make_server(port=DEFAULT_PORT,folder=None):
-    server=CampusServer(("127.0.0.1",port),Handler)
-    try:
-        server.engine=Engine(folder/"orders.sqlite" if folder else ":memory:")
-        server.kb=Knowledge(folder/"knowledge.sqlite" if folder else ":memory:")
-        server.trips=Trips(server.engine)
-        server.ai=DeepSeek()
-        if folder and os.environ.get("DEEPSEEK_API_KEY"):
-            try:
-                server.ai.configure(os.environ["DEEPSEEK_API_KEY"])
-            except ValueError:
-                print("Invalid DEEPSEEK_API_KEY; AI disabled until configured",flush=True)
-    except Exception:
-        server.server_close()
-        raise
-    return server
-
-
-def running_here(port):
-    """Reuse only this version. Do not use proxies or follow redirects."""
-    client=HTTPConnection("127.0.0.1",port,timeout=0.8)
-    try:
-        client.request("GET","/api/config")
-        response=client.getresponse()
-        if response.status!=200:
-            return False
-        config=json.loads(response.read(64000))
-        return (isinstance(config,dict) and config.get("people")==PEOPLE
-                and config.get("demoVersion")==DEMO_VERSION)
-    except (HTTPException,OSError,ValueError,RecursionError):
-        return False
-    finally:
-        client.close()
-
-
-def start_or_reuse(port):
-    """Return (server or None if reused, port); launch both entrypoints on the same order."""
-    for candidate in range(port,min(port+6,65536)):
-        try:
-            server=make_server(candidate,data_dir())
-        except OSError:
-            if running_here(candidate):
-                return None,candidate
+                uid = core.auth(token)
+                if not uid or (expected and uid!=expected):
+                    raise NeedLogin
+            newtoken = core.password(uid,token,body)
         else:
-            return server,server.server_port
-    server=make_server(0,data_dir())
-    return server,server.server_port
+            result = core.command(token,action,body,expected)
+        if newtoken or action == "logout":
+            req.app.state.pilot.forget(token)
+        response = JSONResponse(dict(result,ok=True))
+        if newtoken:
+            response.set_cookie(session_cookie(req),newtoken,max_age=TTL,httponly=True,secure=secure,samesite="strict",path="/")
+        elif action == "logout":
+            response.delete_cookie(session_cookie(req),httponly=True,secure=secure,samesite="strict",path="/")
+        return response
+
+    @app.post("/api/{action:path}")
+    async def update(req: Request, action: str):
+        if req.headers.get("content-type","").split(";")[0].lower().strip() != "application/json":
+            return failure("请使用 JSON 请求。",415)
+        try:
+            blob = bytearray()
+            async for chunk in req.stream():
+                if len(blob)+len(chunk)>MAX_BYTES:
+                    return failure("输入过长。",413)
+                blob.extend(chunk)
+            body = json.loads(blob.decode("utf-8"))
+            if type(body) is not dict:
+                return failure("参数格式错误。")
+            json.dumps(body, ensure_ascii=False,allow_nan=False).encode("utf-8")
+            return await run_in_threadpool(perform,req,action,body)
+        except EditionDenied as exc:
+            return failure(str(exc),403)
+        except NeedLogin:
+            return failure("请重新登录。",401)
+        except Changed as exc:
+            return failure(str(exc),409)
+        except Throttled as exc:
+            return failure(str(exc),429)
+        except (UnicodeError, TypeError, KeyError, RecursionError, json.JSONDecodeError):
+            return failure("输入格式不正确，请检查后重试。")
+        except ValueError as exc:
+            return failure(str(exc))
+        except Exception as exc:
+            logging.error("Action failed: %s",type(exc).__name__)
+            return failure("服务暂时繁忙，未完成此操作，请刷新后重试。",503)
+
+    @app.get("/{asset:path}")
+    def static(asset: str):
+        if asset not in ASSETS or not (ROOT/ASSETS[asset]).is_file():
+            return failure("页面不存在。",404)
+        path = ROOT / ASSETS[asset]
+        return FileResponse(path,media_type=MIME[path.suffix])
+    return app
 
 
 def main():
-    from demo_windows import display
-    args=argparse.ArgumentParser()
-    args.add_argument("--port",type=int,default=DEFAULT_PORT)
-    args.add_argument("--open",action="store_true")
-    args.add_argument("--key-prompt",action="store_true",help="Read a DeepSeek credential from the terminal without echo.")
-    args.add_argument("--cloud-session",action="store_true",help="Use the already configured local V4.1 chat service on 8714. No key transfer.")
-    args.add_argument("--student",action="store_true")
-    args.add_argument("--rider",action="store_true")
-    args.add_argument("--multi",action="store_true")
-    args.add_argument("--windows",action="store_true")
-    options=args.parse_args()
-    if not 0<=options.port<=65535:
-        args.error("port must be between 0 and 65535")
-    target="multi" if options.multi else "student?uid=s02&view=rider&hub=1" if options.rider else "student" if options.student else ""
-    auto=options.open or options.windows or bool(target)
-    if auto:
-        service,port=start_or_reuse(options.port)
-    else:
-        service=make_server(options.port,data_dir() if options.port else None)
-        port=service.server_port
-    base="http://127.0.0.1:%d/" % port
-    if not service:
-        print("Reusing Tuntun V5.0:",base,flush=True)
-        display(base+("" if options.windows else target),options.windows)
-        return
-    with service as httpd:
-        if options.cloud_session and not options.key_prompt and not httpd.ai.status()["configured"]:
-            from cloud_session import SharedSession
-            httpd.ai=SharedSession()
-        if options.key_prompt:
-            import getpass
-            import sys
-            if not sys.stdin.isatty():
-                args.error('Use a private terminal for --key-prompt.')
-            httpd.ai.configure(getpass.getpass("DeepSeek API key (hidden): "))
-        print("TUNTUN 1.0 / Demo V5.0 | 24 local agents | "+base+" | Ctrl+C to stop",flush=True)
-        if auto:
-            Timer(0.4,display,args=(base+("" if options.windows else target),options.windows)).start()
+    cli = argparse.ArgumentParser(description="豚豚 · 校园互助")
+    cli.add_argument("--port", type=int)
+    cli.add_argument("--demo", action="store_true", help="本机体验库，使用虚构角色")
+    cli.add_argument("--page", choices=["home","escrow","escrow/new","credit","diary","guard","lab","judge","ops"],default="home")
+    cli.add_argument("--no-browser", action="store_true")
+    cli.add_argument("--behind-proxy", action="store_true", help="仅在隔离的 HTTPS 反向代理网络内使用")
+    args = cli.parse_args()
+    if args.port is None:
+        # The optional isolated Caddy container always targets port 8170.
+        args.port = 8170 if args.behind_proxy else default_port(args.demo)
+    if not 1 <= args.port <= 65535:
+        cli.error("请指定有效的本地端口。")
+    if args.demo and args.behind_proxy:
+        cli.error("演示版只能在本机使用。")
+    host = "0.0.0.0" if args.behind_proxy else "127.0.0.1"
+    origin = (os.environ.get("TUNTUN_ORIGIN","") if args.behind_proxy else f"http://127.0.0.1:{args.port}")
+    invite = os.environ.get("TUNTUN_INVITE","")
+    if args.behind_proxy and (not origin.startswith("https://") or len(invite)<12):
+        cli.error("部署需配置 TUNTUN_ORIGIN（HTTPS）以及至少12字符的 TUNTUN_INVITE。")
+    start_url = origin + ("/enterprise#ops" if args.page == "ops" else "/#" + args.page)
+    app = create_app(origin=origin,invite=invite,demo=args.demo)
+    # Bind before opening the browser so a conflicting service never receives a login.
+    with socket.socket() as sock:
         try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            pass
+            if hasattr(socket,"SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+            sock.bind((host,args.port))
+        except OSError:
+            if not args.no_browser and not args.behind_proxy:
+                from http.client import HTTPConnection
+                check = HTTPConnection(host, args.port, timeout=2)
+                try:
+                    check.request("GET","/api/instance")
+                    if json.loads(check.getresponse().read(512)) == identity(EDITION, args.demo):
+                        webbrowser.open(start_url)
+                        return
+                except Exception:
+                    pass
+                finally:
+                    check.close()
+            cli.error("端口已占用。若已启动，请使用原窗口；否则用 --port 指定新端口。")
+        cfg = uvicorn.Config(app,host=host,port=args.port,access_log=False,proxy_headers=False,
+                             ws="none",server_header=False,timeout_graceful_shutdown=8)
+        server = uvicorn.Server(cfg)
+        print("豚豚 ·", "完整版" if EDITION == "all" else "题号 " + EDITION,
+              "本机体验版" if args.demo else "多用户版", origin,flush=True)
+        if not args.no_browser and not args.behind_proxy:
+            def launch():
+                for _ in range(100):
+                    if server.started:
+                        webbrowser.open(start_url)
+                        return
+                    threading.Event().wait(.1)
+            threading.Thread(target=launch,daemon=True).start()
+        server.run(sockets=[sock])
 
 
-if __name__=="__main__":
+if __name__ == "__main__":
     main()
+
+
+
+
+
+
